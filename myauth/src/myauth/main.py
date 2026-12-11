@@ -1,4 +1,4 @@
-from src.myauth.models import User
+from src.myauth.models import User, RefreshToken, TokenBlocklist
 from src.myauth.database import Base, engine, SessionLocal
 from fastapi import FastAPI, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -6,7 +6,16 @@ from sqlalchemy.exc import IntegrityError
 from src.myauth.schema import UserProfile
 from src.myauth.models import User
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from src.myauth.auth import decode_token, create_token, hash_password, verify_password
+from datetime import datetime, timedelta
+from src.myauth.auth import (
+    REFRESH_TOKEN_EXPIRE_DAYS,
+    decode_token,
+    create_token,
+    create_refresh_token,
+    hash_refresh_token,
+    hash_password,
+    verify_password,
+)
 
 app = FastAPI()
 
@@ -21,11 +30,16 @@ def get_db():
     finally:
         session.close()
 
-def get_current_user(credentials : HTTPAuthorizationCredentials = Depends(security)):
+def get_current_user(credentials : HTTPAuthorizationCredentials = Depends(security), db: Session = Depends(get_db)):
     if not credentials:
         raise HTTPException(status_code=401, detail="Credentials not found.")
     token = credentials.credentials
     payload = decode_token(token=token)
+    jti = payload.get("jti")
+    if jti and isinstance(db, Session):
+        blocklisted = db.query(TokenBlocklist).filter(TokenBlocklist.jti == jti).first()
+        if blocklisted:
+            raise HTTPException(status_code=401, detail="Token has been revoked.")
     username = payload.get("sub")
     if not username:
         raise HTTPException(status_code=401, detail="Not valid credentials.")
@@ -56,7 +70,62 @@ def login_user(username:str, password:str, db:Session = Depends(get_db)):
     if not verify_password(password, user.hashed_password):
         raise HTTPException(status_code=401, detail="incorrect password")
     access_token = create_token({"sub":user.username})
-    return {"msg":"login successful", "access_token":access_token}
+    refresh_token = create_refresh_token({"sub":user.username})
+    refresh_payload = decode_token(token=refresh_token)
+    db.add(RefreshToken(
+        username=user.username,
+        token_hash=hash_refresh_token(refresh_token),
+        family_id=refresh_payload["family"],
+        jti=refresh_payload["jti"],
+        expires_at=datetime.utcfromtimestamp(refresh_payload["exp"]),
+        revoked=False,
+    ))
+    db.commit()
+    return {"msg":"login successful", "access_token":access_token, "refresh_token":refresh_token}
+
+@app.post("/refresh")
+def refresh_access_token(refresh_token:str, db:Session = Depends(get_db)):
+    token_hash = hash_refresh_token(refresh_token)
+    stored = db.query(RefreshToken).filter(RefreshToken.token_hash == token_hash).first()
+    if not stored or stored.expires_at < datetime.utcnow():
+        raise HTTPException(status_code=401, detail="invalid or expired refresh token")
+    if stored.revoked:
+        db.query(RefreshToken).filter(RefreshToken.family_id == stored.family_id).update({"revoked": True})
+        db.commit()
+        raise HTTPException(status_code=401, detail="refresh token replay detected")
+    stored.revoked = True
+    family_id = stored.family_id
+    new_access_token = create_token({"sub":stored.username})
+    new_refresh_token = create_token(
+        {"sub":stored.username, "family":family_id},
+        expiry_time=timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS),
+    )
+    new_refresh_payload = decode_token(token=new_refresh_token)
+    db.add(RefreshToken(
+        username=stored.username,
+        token_hash=hash_refresh_token(new_refresh_token),
+        family_id=family_id,
+        jti=new_refresh_payload["jti"],
+        expires_at=datetime.utcfromtimestamp(new_refresh_payload["exp"]),
+        revoked=False,
+    ))
+    db.commit()
+    return {"msg":"token refreshed", "access_token":new_access_token, "refresh_token":new_refresh_token}
+
+@app.post("/logout")
+def logout_user(refresh_token:str, username:str = Depends(get_current_user), credentials:HTTPAuthorizationCredentials = Depends(security), db:Session = Depends(get_db)):
+    token_hash = hash_refresh_token(refresh_token)
+    stored = db.query(RefreshToken).filter(RefreshToken.token_hash == token_hash).first()
+    if stored:
+        stored.revoked = True
+    payload = decode_token(token=credentials.credentials)
+    jti = payload.get("jti")
+    if jti:
+        blocklisted = db.query(TokenBlocklist).filter(TokenBlocklist.jti == jti).first()
+        if not blocklisted:
+            db.add(TokenBlocklist(jti=jti, expires_at=datetime.utcfromtimestamp(payload["exp"])))
+    db.commit()
+    return {"msg":"logout successful"}
 
 @app.get("/profile", response_model=UserProfile)
 def get_profile(username : str = Depends(get_current_user), db:Session = Depends(get_db)):

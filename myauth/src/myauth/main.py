@@ -50,7 +50,7 @@ def get_current_user(credentials : HTTPAuthorizationCredentials = Depends(securi
 def get_status():
     return {"msg":"OK"}
 
-@app.post("/register")
+@app.api_route("/register", methods=["POST"])
 def register_user(username:str, password:str, email:str, db:Session = Depends(get_db)):
     hashed_password = hash_password(password)
     user = User(username = username, hashed_password = hashed_password, email = email)
@@ -62,7 +62,7 @@ def register_user(username:str, password:str, email:str, db:Session = Depends(ge
         raise HTTPException(status_code=409, detail="username already exists")
     return {"msg":"user registered successfully !!"}
 
-@app.post("/login")
+@app.api_route("/login", methods=["POST"])
 def login_user(username:str, password:str, db:Session = Depends(get_db)):
     user = db.query(User).filter(User.username == username).first()
     if not user:
@@ -83,7 +83,7 @@ def login_user(username:str, password:str, db:Session = Depends(get_db)):
     db.commit()
     return {"msg":"login successful", "access_token":access_token, "refresh_token":refresh_token}
 
-@app.post("/refresh")
+@app.api_route("/refresh", methods=["POST"])
 def refresh_access_token(refresh_token:str, db:Session = Depends(get_db)):
     token_hash = hash_refresh_token(refresh_token)
     stored = db.query(RefreshToken).filter(RefreshToken.token_hash == token_hash).first()
@@ -112,7 +112,7 @@ def refresh_access_token(refresh_token:str, db:Session = Depends(get_db)):
     db.commit()
     return {"msg":"token refreshed", "access_token":new_access_token, "refresh_token":new_refresh_token}
 
-@app.post("/logout")
+@app.api_route("/logout", methods=["POST"])
 def logout_user(refresh_token:str, username:str = Depends(get_current_user), credentials:HTTPAuthorizationCredentials = Depends(security), db:Session = Depends(get_db)):
     token_hash = hash_refresh_token(refresh_token)
     stored = db.query(RefreshToken).filter(RefreshToken.token_hash == token_hash).first()

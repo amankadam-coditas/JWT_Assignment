@@ -42,8 +42,10 @@ def test_create_refresh_token_fresh_family_per_call():
 
 
 def test_hash_refresh_token_is_sha256_hex():
-    token = "some-refresh-token-string"
     import hashlib
+    import uuid
+
+    token = uuid.uuid4().hex
     expected = hashlib.sha256(token.encode("utf-8")).hexdigest()
     assert hash_refresh_token(token) == expected
     assert len(hash_refresh_token(token)) == 64

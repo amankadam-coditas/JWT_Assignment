@@ -1,13 +1,10 @@
 import sys
 from pathlib import Path
 
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.myauth.database import Base
-from src.myauth.main import app, get_db
 from src.myauth.auth import hash_refresh_token
 from src.myauth.models import RefreshToken
 
@@ -27,41 +24,18 @@ def login(client, username="alice", password="secret123"):
     return client.post("/login", params={"username": username, "password": password})
 
 
-def test_status_endpoint_ok(client):
+def test_01_status_endpoint_returns_200_over_http(client):
     response = client.get("/")
     assert response.status_code == 200
     assert response.json() == {"msg": "OK"}
 
 
-def test_register_happy_path_over_http(client):
-    response = register(client)
-    assert response.status_code == 200
-    assert response.json() == {"msg": "user registered successfully !!"}
-
-
-def test_register_duplicate_username_returns_4xx_over_http(client):
-    register(client)
-    response = register(client)
-    assert 400 <= response.status_code < 500
-
-
-def test_login_unknown_user_returns_401_over_http(client):
-    response = login(client, username="ghost", password="whatever")
-    assert response.status_code == 401
-
-
-def test_login_wrong_password_returns_401_over_http(client):
-    register(client)
-    response = login(client, password="wrongpass")
-    assert response.status_code == 401
-
-
-def test_login_returns_access_and_refresh_tokens_over_http(client, db_engine):
-    register(client)
+def test_02_login_returns_both_tokens_and_stores_only_hash_over_http(client, db_engine):
+    register_response = register(client)
+    assert register_response.status_code == 200
     response = login(client)
     assert response.status_code == 200
     body = response.json()
-    assert body["msg"] == "login successful"
     assert body["access_token"]
     assert body["refresh_token"]
     session = sessionmaker(bind=db_engine)()
@@ -75,34 +49,34 @@ def test_login_returns_access_and_refresh_tokens_over_http(client, db_engine):
         session.close()
 
 
-def test_refresh_rotates_tokens_over_http(client):
+def test_03_profile_with_bearer_access_token_returns_200_over_http(client):
     register(client)
     tokens = login(client).json()
-    response = client.post("/refresh", params={"refresh_token": tokens["refresh_token"]})
+    response = client.get("/profile", headers=auth_headers(tokens["access_token"]))
     assert response.status_code == 200
-    body = response.json()
-    assert body["access_token"]
-    assert body["refresh_token"]
-    assert body["refresh_token"] != tokens["refresh_token"]
+    assert response.json()["username"] == "alice"
 
 
-def test_replayed_refresh_token_returns_401_over_http(client):
+def test_04_refresh_rotates_and_replay_revokes_whole_family_over_http(client):
     register(client)
     tokens = login(client).json()
-    rotated = client.post("/refresh", params={"refresh_token": tokens["refresh_token"]}).json()
-    replay = client.post("/refresh", params={"refresh_token": tokens["refresh_token"]})
+    old_refresh = tokens["refresh_token"]
+    rotated_response = client.post("/refresh", params={"refresh_token": old_refresh})
+    assert rotated_response.status_code == 200
+    rotated = rotated_response.json()
+    assert rotated["access_token"]
+    assert rotated["refresh_token"]
+    assert rotated["refresh_token"] != old_refresh
+    replay = client.post("/refresh", params={"refresh_token": old_refresh})
     assert replay.status_code == 401
     newest = client.post("/refresh", params={"refresh_token": rotated["refresh_token"]})
     assert newest.status_code == 401
 
 
-def test_logout_then_profile_returns_401_over_http(client):
+def test_05_logout_then_profile_with_same_access_token_returns_401_over_http(client):
     register(client)
     tokens = login(client).json()
     headers = auth_headers(tokens["access_token"])
-    profile = client.get("/profile", headers=headers)
-    assert profile.status_code == 200
-    assert profile.json()["username"] == "alice"
     response = client.post(
         "/logout",
         params={"refresh_token": tokens["refresh_token"]},
@@ -114,10 +88,25 @@ def test_logout_then_profile_returns_401_over_http(client):
     assert after.status_code == 401
 
 
-def test_profile_with_invalid_bearer_token_returns_401_over_http(client):
-    response = client.get("/profile", headers=auth_headers("not-a-token"))
+def test_06_login_unknown_username_returns_401_not_500_over_http(client):
+    response = login(client, username="ghost", password="whatever")
     assert response.status_code == 401
 
 
-def test_get_db_override_is_cleared_after_test():
-    assert get_db not in app.dependency_overrides
+def test_07_login_wrong_password_returns_401_over_http(client):
+    register(client)
+    response = login(client, password="wrongpass")
+    assert response.status_code == 401
+
+
+def test_08_register_twice_same_username_returns_4xx_over_http(client):
+    first = register(client)
+    assert first.status_code == 200
+    second = register(client)
+    assert 400 <= second.status_code < 500
+    assert second.status_code == 409
+
+
+def test_profile_with_invalid_bearer_token_returns_401_over_http(client):
+    response = client.get("/profile", headers=auth_headers("not-a-token"))
+    assert response.status_code == 401

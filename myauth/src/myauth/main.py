@@ -2,6 +2,7 @@ from src.myauth.models import User
 from src.myauth.database import Base, engine, SessionLocal
 from fastapi import FastAPI, Depends, HTTPException
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 from src.myauth.schema import UserProfile
 from src.myauth.models import User
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -18,7 +19,7 @@ def get_db():
     try:
         yield session
     finally:
-        session.close
+        session.close()
 
 def get_current_user(credentials : HTTPAuthorizationCredentials = Depends(security)):
     if not credentials:
@@ -40,13 +41,17 @@ def register_user(username:str, password:str, email:str, db:Session = Depends(ge
     hashed_password = hash_password(password)
     user = User(username = username, hashed_password = hashed_password, email = email)
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="username already exists")
     return {"msg":"user registered successfully !!"}
 
 @app.post("/login")
 def login_user(username:str, password:str, db:Session = Depends(get_db)):
     user = db.query(User).filter(User.username == username).first()
-    if not user.username:
+    if not user:
         raise HTTPException(status_code=401, detail="user not found")
     if not verify_password(password, user.hashed_password):
         raise HTTPException(status_code=401, detail="incorrect password")

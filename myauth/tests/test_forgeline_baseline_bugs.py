@@ -63,9 +63,7 @@ def test_get_db_closes_session_with_call():
 
 
 def test_status_endpoint_ok():
-    result = get_status()
-    assert result["msg"] == "OK"
-    assert result["date"] == date.today().isoformat()
+    assert get_status() == {"msg": "OK", "date": date.today().isoformat()}
 
 
 def test_register_happy_path(db):

@@ -28,9 +28,7 @@ def login(client, username="alice", password="secret123"):
 def test_01_status_endpoint_returns_200_over_http(client):
     response = client.get("/")
     assert response.status_code == 200
-    body = response.json()
-    assert body["msg"] == "OK"
-    assert body["date"] == date.today().isoformat()
+    assert response.json() == {"msg": "OK", "date": date.today().isoformat()}
 
 
 def test_02_login_returns_both_tokens_and_stores_only_hash_over_http(client, db_engine):

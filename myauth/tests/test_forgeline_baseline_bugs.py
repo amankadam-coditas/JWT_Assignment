@@ -1,4 +1,5 @@
 import sys
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -62,7 +63,9 @@ def test_get_db_closes_session_with_call():
 
 
 def test_status_endpoint_ok():
-    assert get_status() == {"msg": "OK"}
+    result = get_status()
+    assert result["msg"] == "OK"
+    assert result["date"] == date.today().isoformat()
 
 
 def test_register_happy_path(db):

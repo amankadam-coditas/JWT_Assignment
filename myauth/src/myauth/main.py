@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from src.myauth.schema import UserProfile
 from src.myauth.models import User
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, date
 from src.myauth.auth import (
     REFRESH_TOKEN_EXPIRE_DAYS,
     decode_token,
@@ -48,7 +48,7 @@ def get_current_user(credentials : HTTPAuthorizationCredentials = Depends(securi
 
 @app.get("/")
 def get_status():
-    return {"msg":"OK"}
+    return {"msg":"OK", "date": date.today().isoformat()}
 
 @app.api_route("/register", methods=["POST"])
 def register_user(username:str, password:str, email:str, db:Session = Depends(get_db)):
